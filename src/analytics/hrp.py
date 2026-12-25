@@ -17,6 +17,11 @@ import pandas as pd
 def _correlation_distance(returns: pd.DataFrame) -> np.ndarray:
     """Convert correlation matrix to a distance matrix."""
     corr = returns.corr()
+    # A flat (zero-variance) asset, an all-NaN column, or two assets with no
+    # overlapping observations leaves the correlation undefined (NaN). Treat
+    # such pairs as uncorrelated (distance of a zero correlation) so the
+    # distance matrix stays finite and symmetric.
+    corr = corr.fillna(0.0)
     dist = ((1 - corr) / 2.0) ** 0.5
     return dist
 
@@ -43,8 +48,16 @@ def _quasi_diagonalize(link: np.ndarray) -> list[int]:
 
 def _cluster_var(cov: np.ndarray, cluster_items: list[int]) -> float:
     """Compute inverse-variance portfolio variance for a cluster."""
-    cov_slice = cov[np.ix_(cluster_items, cluster_items)]
-    ivp = 1.0 / np.diag(cov_slice)
+    cov_slice = np.nan_to_num(cov[np.ix_(cluster_items, cluster_items)], nan=0.0)
+    var = np.diag(cov_slice)
+    positive = var > 0
+    if positive.all():
+        ivp = 1.0 / var
+    elif positive.any():
+        # Zero-variance assets carry no risk: put the cluster on them.
+        ivp = np.where(positive, 0.0, 1.0)
+    else:
+        ivp = np.ones_like(var)
     ivp /= ivp.sum()
     return float(ivp @ cov_slice @ ivp)
 
@@ -71,7 +84,8 @@ def _recursive_bisection(
             var_left = _cluster_var(cov, left)
             var_right = _cluster_var(cov, right)
 
-            alpha = 1.0 - var_left / (var_left + var_right)
+            total_var = var_left + var_right
+            alpha = 1.0 - var_left / total_var if total_var > 0 else 0.5
 
             for i in left:
                 w[i] *= alpha
