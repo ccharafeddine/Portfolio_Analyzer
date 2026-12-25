@@ -108,6 +108,23 @@ def drift_from_target(
     return drift
 
 
+def _period_end_trading_days(index: pd.DatetimeIndex, rule: str) -> pd.DatetimeIndex:
+    """Last trading day on or before each calendar period end.
+
+    ``resample(rule).last().index`` is labelled with calendar period ends
+    (e.g. Sunday 2024-03-31), which are often not trading days, so matching
+    those labels against a business-day index silently drops those periods.
+    """
+    if len(index) == 0:
+        return pd.DatetimeIndex([])
+    out: list[pd.Timestamp] = []
+    for mark in pd.Series(1, index=index).resample(rule).last().index:
+        pos = int(index.searchsorted(mark, side="right")) - 1
+        if pos >= 0 and (not out or index[pos] != out[-1]):
+            out.append(index[pos])
+    return pd.DatetimeIndex(out)
+
+
 def rebalanced_backtest(
     prices: pd.DataFrame,
     target_weights: dict[str, float],
@@ -116,6 +133,10 @@ def rebalanced_backtest(
 ) -> pd.Series:
     """
     Simulate a buy-and-rebalance strategy.
+
+    Rebalances at the close of the last trading day of each calendar period
+    (month, quarter or year), including periods whose calendar end falls on a
+    weekend or holiday.
 
     Parameters
     ----------
@@ -138,16 +159,12 @@ def rebalanced_backtest(
 
     freq_map = {"monthly": "ME", "quarterly": "QE", "annual": "YE"}
     rule = freq_map.get(frequency, "QE")
-
-    # Identify rebalance dates
-    rebal_dates = sub.resample(rule).last().index
-    rebal_set = set(rebal_dates)
+    rebal_set = set(_period_end_trading_days(sub.index, rule))
 
     # Initial allocation
-    w = np.array([target_weights[t] for t in tickers])
+    w = np.array([target_weights[t] for t in tickers], dtype=float)
     initial_prices = sub.iloc[0].values
     shares = (capital * w) / initial_prices
-    portfolio_value = float(np.sum(shares * initial_prices))
 
     values = []
     for dt, row in sub.iterrows():
@@ -159,8 +176,7 @@ def rebalanced_backtest(
 
         values.append(pv)
 
-    result = pd.Series(values, index=sub.index, name="Rebalanced")
-    return result
+    return pd.Series(values, index=sub.index, name="Rebalanced")
 
 
 def compute_turnover(
@@ -168,9 +184,12 @@ def compute_turnover(
     frequency: str = "quarterly",
 ) -> pd.DataFrame:
     """
-    Compute periodic turnover from weight drift.
+    Turnover traded at each periodic rebalance back to the target weights.
 
-    Turnover = sum of absolute weight changes at each rebalance point.
+    Turnover is two-way: the sum of absolute weight changes at the rebalance,
+    i.e. buys plus sells as a fraction of portfolio value. Drift is measured
+    since the previous rebalance (the position is reset to target each time),
+    on the last trading day of each calendar period.
 
     Returns DataFrame with columns: Date, Turnover
     """
@@ -180,15 +199,20 @@ def compute_turnover(
     freq_map = {"monthly": "ME", "quarterly": "QE", "annual": "YE"}
     rule = freq_map.get(frequency, "QE")
 
-    rebal_dates = weight_drift.resample(rule).last().index
-    target = weight_drift.iloc[0].values
-
+    drift = weight_drift.astype(float)
+    target = drift.iloc[0]
+    anchor = drift.iloc[0]  # drifted weights on the most recent rebalance date
     rows = []
-    for dt in rebal_dates:
-        if dt not in weight_drift.index:
+    for dt in _period_end_trading_days(drift.index, rule):
+        if dt == drift.index[0]:
             continue
-        current = weight_drift.loc[dt].values
-        turnover = float(np.sum(np.abs(current - target)))
-        rows.append({"Date": dt, "Turnover": turnover})
+        base = anchor.where(anchor > 0)
+        grown = (target * drift.loc[dt] / base).fillna(0.0)
+        total = float(grown.sum())
+        if total <= 0:
+            continue
+        current = grown / total
+        rows.append({"Date": dt, "Turnover": float((current - target).abs().sum())})
+        anchor = drift.loc[dt]
 
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["Date", "Turnover"])
