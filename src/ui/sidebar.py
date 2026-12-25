@@ -1,4 +1,4 @@
-"""A collapsible left sidebar (like Claude's chat sidebar).
+"""A collapsible left sidebar for the configuration panel.
 
 Wraps a content widget (the config panel). A toggle button collapses the sidebar
 to a narrow rail or expands it back, with a short width animation. Unlike a
