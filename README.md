@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey" alt="Platform: Windows and macOS">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/Qt-PySide6-41CD52?logo=qt&logoColor=white" alt="Built with PySide6 / Qt6">
-  <img src="https://img.shields.io/badge/tests-316%20collected-brightgreen" alt="316 tests">
+  <img src="https://img.shields.io/badge/tests-376%20collected-brightgreen" alt="376 tests">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ccharafeddine/Portfolio_Analyzer?color=blue" alt="MIT License"></a>
 </p>
 
@@ -389,8 +389,11 @@ Portfolio_Analyzer/
 │       ├── assets/                 # Logo (mark + tiled), chevron icons
 │       ├── tabs/                   # web_tab base + tab modules (incl. news_tab, macro_tab)
 │       └── widgets/                # info_label, metric_card, collapsible, table model
-├── tests/                          # 82 tests (portfolio, backtest, performance, tax, planning, paths)
+├── tests/                          # 376 tests (analytics, data, reports, desktop UI, web demo)
+├── web/                            # In-browser demo (Pyodide engine, static front end,
+│                                     price proxy Worker) served at portfolio.chafic.me
 ├── requirements-desktop.txt        # Desktop app dependencies
+├── requirements-dev.txt            # Desktop app + pytest, ruff, empyrical-reloaded
 └── README.md
 ```
 
@@ -445,7 +448,7 @@ Two independent features live here:
 
 ## Testing
 
-The suite covers every analytics, data, report and desktop-support module (316 tests):
+The suite covers every analytics, data, report and desktop-support module (376 tests):
 
 ```bash
 pip install -r requirements-dev.txt   # app + pytest, ruff, empyrical-reloaded
@@ -474,6 +477,9 @@ python -m pytest -q
 |-----------|-------|----------|
 | `test_portfolio.py` | 55 | Config, transforms, optimization, CAPM, risk, simulation, attribution, concentration, correlation regime, HRP, rebalance, exposure, income |
 | `test_backtest.py` | 7 | Inception handling (rescale vs cash), weight sums, transaction costs, coverage/effective-start |
+| `test_backtest_costs.py` | 18 | Transaction costs reconcile with the trade log, including late-inception assets |
+| `test_rebalance_schedule.py` | 11 | Periodic rebalancing on weekend/holiday period ends; turnover since the previous rebalance |
+| `test_hrp_degenerate.py` | 7 | HRP weights stay valid with flat-price, all-NaN or non-overlapping assets |
 | `test_performance.py` | 7 | Capture (vs empyrical), batting average, tracking error, information ratio |
 | `test_rebalance_trades.py` | 6 | Target/ORP rebalancing trade recommendations |
 | `test_planning.py` | 5 | Cashflow simulation, safe-withdrawal-rate search, plan outcomes |
@@ -511,6 +517,14 @@ python -m pytest -q
 | `test_desktop_paths.py` | 6 | Cross-platform cache/output/export directory resolution |
 | `test_grid_layout.py` | 6 | Snap-grid engine: overlap/clamp/collision-resolve/auto-flow placement |
 | `test_live_watch_layout.py` | 9 | Grid-cockpit panel visibility + cell persistence, drag/edge-resize, watchlist drag-reorder, price-flash, cash-aware Day P&L (skips without a display) |
+
+**Web demo**
+
+| Test file | Tests | Coverage |
+|-----------|-------|----------|
+| `test_web_demo.py` | 24 | In-browser engine and fetcher adapter under CPython, request schemas, static build output |
+
+The price proxy Worker's 9 unit tests run separately with `node --test web/worker/test/worker.test.mjs` (also in CI).
 
 Tests that would call yfinance / SMTP use `unittest.mock.patch` to avoid network dependencies, and Qt-dependent tests skip cleanly where no display or OS keychain is available (so the headless CI run stays green).
 
