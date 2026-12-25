@@ -136,10 +136,27 @@ def build_backtest(
                 cash_tgt = 0.0
 
             valid = avail_row & (price_row > 0)
-            # Estimate cost from provisional trade, then re-solve on value net of cost.
-            est = np.divide(total * tgt, price_row, out=np.zeros(n), where=valid)
-            traded = float((np.abs(est - shares) * np.where(valid, price_row, 0.0)).sum())
-            cost = cost_rate * traded
+            # Transaction cost is charged on the dollars actually traded. The
+            # trades are sized on the value *after* costs, so the cost is the
+            # fixed point of cost = rate * traded(value - cost). Sizing trades on
+            # the pre-cost value overstated the charge (by rate^2 * capital on
+            # the opening purchase).
+            px_valid = np.where(valid, price_row, 0.0)
+            held = np.where(valid, shares, 0.0)
+
+            def _traded(c: float) -> float:
+                target_shares = np.divide((total - c) * tgt, price_row, out=np.zeros(n), where=valid)
+                return float((np.abs(target_shares - held) * px_valid).sum())
+
+            cost = 0.0
+            if cost_rate > 0:
+                for _ in range(100):
+                    nxt = cost_rate * _traded(cost)
+                    if abs(nxt - cost) <= 1e-12 * max(1.0, abs(total)):
+                        cost = nxt
+                        break
+                    cost = nxt
+            traded = _traded(cost)
             total_costs += cost
             value_after = total - cost
             new_shares = np.divide(value_after * tgt, price_row, out=np.zeros(n), where=valid)
